@@ -4,7 +4,11 @@ from __future__ import annotations
 import datetime
 import json
 import math
+import os
 import pathlib
+import pickle
+import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -12,11 +16,13 @@ from typing import Any
 import joblib
 import requests
 
+from src.drift import compute_baseline_stats, detect_drift
 from src.evaluate import BASE_CLIP, BASE_WINDOW
 from src.evidence import EvidenceStore, utc_now_rfc3339
 from src.features import InsufficientHistory, latest_features, make_labels
 from src.model import P_MAX, P_MIN, DirectionModel
 from src.provenance import data_sha256, file_sha256, sort_bars_canonical
+from src.retrain import RetrainOutcome, run_retrain_with_gate
 from src.validation import normalize_bars, validate_bars
 
 
@@ -33,6 +39,9 @@ class AgentConfig:
     evidence_path: str = "/evidence"
     model_manifest_path: str = "models/nvda-v2/manifest.json"
     request_timeout: float = 10.0
+    auto_retrain: bool = False
+    drift_persistence_windows: int = 2
+    retrain_cooldown_seconds: float = 86400.0
 
 
 class ReplayClient:
@@ -100,7 +109,20 @@ class MarketAgent:
         self.model_version: str | None = None
         self.model_sha256: str | None = None
         self.trained_through: str | None = None
-        self.drift_detected: bool = False
+        self.drift_detected: bool = bool(self.state.get("drift_detected", False))
+        self.drift_streak: int = int(self.state.get("drift_streak", 0))
+        baseline = self.state.get("drift_baseline_stats")
+        self._drift_baseline_stats: dict[str, dict[str, float]] | None = (
+            baseline if isinstance(baseline, dict) else None
+        )
+        self._last_retrain_ts = float(self.state.get("last_retrain_ts", 0.0))
+        self._retrain_lock = threading.Lock()
+        self._retrain_running = False
+        self._retrain_thread: threading.Thread | None = None
+        self._pending_retrain_result: dict[str, Any] | None = None
+        if self.state.get("retrain_status") == "RUNNING":
+            self.state["retrain_status"] = "INTERRUPTED"
+            self.store.save_state(self.state)
         st = self.state.get("last_agent_status", {})
         self.last_event_id: str | None = st.get("last_event_id")
         self.state_label: str = "INIT"
@@ -120,17 +142,19 @@ class MarketAgent:
     def _load_model_from_manifest(self, manifest_path: str) -> bool:
         mp = pathlib.Path(manifest_path)
         if not mp.exists():
-            self.model = None
             return False
         man = json.loads(mp.read_text(encoding="utf-8"))
         art = pathlib.Path(man["model_path"])
         if not art.exists():
-            self.model = None
             return False
-        self.model = joblib.load(art)
-        self.model_version = str(man["model_version"])
-        self.model_sha256 = file_sha256(art)
-        self.trained_through = str(man["trained_through"])
+        loaded_model = joblib.load(art)
+        loaded_version = str(man["model_version"])
+        loaded_sha256 = file_sha256(art)
+        loaded_trained_through = str(man["trained_through"])
+        self.model = loaded_model
+        self.model_version = loaded_version
+        self.model_sha256 = loaded_sha256
+        self.trained_through = loaded_trained_through
         return True
 
     def _set_status(self, *, state_label: str, action: str, event_id: str | None, receipt_id: str | None = None) -> None:
@@ -149,8 +173,227 @@ class MarketAgent:
             "drift_detected": self.drift_detected,
             "last_receipt_id": self.last_receipt_id,
         }
+        self.state["drift_detected"] = self.drift_detected
+        self.state["drift_streak"] = self.drift_streak
+        self.state["drift_baseline_stats"] = self._drift_baseline_stats
+        self.state["last_retrain_ts"] = self._last_retrain_ts
         self.state["settled_outcomes"] = self.settled_outcomes[-500:]
         self.store.save_state(self.state)
+
+    def _recent_prediction_payloads(self) -> list[dict[str, Any]]:
+        return [
+            payload
+            for record in self.state.get("events", {}).values()
+            if isinstance(record, dict)
+            and isinstance((payload := record.get("payload")), dict)
+            and payload.get("status") in {"PREDICTED", "ABSTAINED"}
+        ][-20:]
+
+    def _run_retrain_worker(
+        self,
+        bars: list[dict[str, Any]],
+        manifest_snapshot: bytes | None,
+    ) -> None:
+        try:
+            manifest_path = pathlib.Path(self.cfg.model_manifest_path)
+            models_root = manifest_path.parent.parent
+            outcome = run_retrain_with_gate(
+                bars=bars,
+                manifest_path=str(manifest_path),
+                models_root=str(models_root),
+            )
+            result: dict[str, Any] = {
+                "outcome": outcome,
+                "manifest_snapshot": manifest_snapshot,
+            }
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            RuntimeError,
+            ArithmeticError,
+            ImportError,
+            AttributeError,
+            EOFError,
+            IndexError,
+            pickle.PickleError,
+        ) as exc:
+            result = {
+                "error": f"{type(exc).__name__}: {exc}",
+                "manifest_snapshot": manifest_snapshot,
+            }
+        with self._retrain_lock:
+            self._pending_retrain_result = result
+
+    def _schedule_retrain(self, bars: list[dict[str, Any]]) -> bool:
+        now = time.time()
+        if (
+            not self.cfg.auto_retrain
+            or self.drift_streak < max(1, self.cfg.drift_persistence_windows)
+            or now - self._last_retrain_ts < max(0.0, self.cfg.retrain_cooldown_seconds)
+        ):
+            return False
+        with self._retrain_lock:
+            if self._retrain_running or self._pending_retrain_result is not None:
+                return False
+            manifest_path = pathlib.Path(self.cfg.model_manifest_path)
+            manifest_snapshot = manifest_path.read_bytes() if manifest_path.exists() else None
+            self._retrain_running = True
+            self._last_retrain_ts = now
+            self.state["last_retrain_ts"] = now
+            self.state["retrain_status"] = "RUNNING"
+            self.store.save_state(self.state)
+            self._retrain_thread = threading.Thread(
+                target=self._run_retrain_worker,
+                args=([dict(bar) for bar in bars], manifest_snapshot),
+                name="nvda-auto-retrain",
+                daemon=True,
+            )
+            self._retrain_thread.start()
+        return True
+
+    def _restore_manifest(self, snapshot: bytes | None) -> None:
+        if snapshot is None:
+            return
+        manifest_path = pathlib.Path(self.cfg.model_manifest_path)
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("wb", dir=manifest_path.parent, delete=False) as tmp:
+            tmp.write(snapshot)
+            tmp_path = pathlib.Path(tmp.name)
+        try:
+            os.replace(tmp_path, manifest_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    def _consume_retrain_result(self, session_id: str) -> None:
+        with self._retrain_lock:
+            result = self._pending_retrain_result
+            if result is None:
+                return
+            self._pending_retrain_result = None
+            self._retrain_running = False
+
+        snapshot = result.get("manifest_snapshot")
+        if "error" in result:
+            self.state["retrain_status"] = "FAILED"
+            self._emit_agent_event(
+                session_id=session_id,
+                event_id=self.last_event_id,
+                action="RETRAIN",
+                outcome="RETRAIN_FAILED",
+                details={"error": result["error"]},
+                send_remote=(self.cfg.data_mode == "replay"),
+            )
+        else:
+            outcome: RetrainOutcome = result["outcome"]
+            if outcome.status == "PROMOTED":
+                try:
+                    loaded = self._load_model_from_manifest(self.cfg.model_manifest_path)
+                    if not loaded:
+                        raise ValueError("promoted model manifest or artifact is unavailable")
+                except (
+                    OSError,
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    RuntimeError,
+                    ImportError,
+                    AttributeError,
+                    EOFError,
+                    IndexError,
+                    pickle.PickleError,
+                ) as exc:
+                    try:
+                        self._restore_manifest(snapshot)
+                    except OSError as restore_exc:
+                        restore_error = f"{type(restore_exc).__name__}: {restore_exc}"
+                    else:
+                        restore_error = None
+                    self.state["retrain_status"] = "RELOAD_FAILED"
+                    details = {
+                        "error": f"{type(exc).__name__}: {exc}",
+                        "fallback_model_version": self.model_version,
+                    }
+                    if restore_error is not None:
+                        details["manifest_restore_error"] = restore_error
+                    self._emit_agent_event(
+                        session_id=session_id,
+                        event_id=self.last_event_id,
+                        action="RETRAIN",
+                        outcome="RETRAIN_RELOAD_FAILED",
+                        details=details,
+                        send_remote=(self.cfg.data_mode == "replay"),
+                    )
+                else:
+                    self.state["retrain_status"] = "PROMOTED"
+                    self._emit_agent_event(
+                        session_id=session_id,
+                        event_id=self.last_event_id,
+                        action="RETRAIN",
+                        outcome="MODEL_PROMOTED",
+                        details={
+                            "model_version": self.model_version,
+                            "reason": outcome.reason,
+                            "candidate_metrics": outcome.candidate_metrics or {},
+                        },
+                        send_remote=(self.cfg.data_mode == "replay"),
+                    )
+            else:
+                self.state["retrain_status"] = outcome.status
+                self._emit_agent_event(
+                    session_id=session_id,
+                    event_id=self.last_event_id,
+                    action="RETRAIN",
+                    outcome=f"RETRAIN_{outcome.status}",
+                    details={
+                        "reason": outcome.reason,
+                        "active_version": outcome.active_version,
+                        "candidate_metrics": outcome.candidate_metrics or {},
+                    },
+                    send_remote=(self.cfg.data_mode == "replay"),
+                )
+        self.store.save_state(self.state)
+
+    def _check_drift(
+        self,
+        *,
+        session_id: str,
+        event_id: str,
+        bars: list[dict[str, Any]],
+    ) -> None:
+        if self._drift_baseline_stats is None and len(bars) >= 2 * 21:
+            baseline = compute_baseline_stats(bars[:-20])
+            if baseline:
+                self._drift_baseline_stats = baseline
+
+        report = detect_drift(
+            recent_bars=bars,
+            baseline_stats=self._drift_baseline_stats,
+            recent_predictions=self._recent_prediction_payloads(),
+        )
+        self.drift_detected = report.detected
+        window_id = f"{session_id}::{event_id}"
+        if self.state.get("drift_last_window_id") != window_id:
+            self.drift_streak = self.drift_streak + 1 if report.detected else 0
+            self.state["drift_last_window_id"] = window_id
+        self._emit_agent_event(
+            session_id=session_id,
+            event_id=event_id,
+            action="DRIFT_CHECK",
+            outcome="DRIFT_DETECTED" if report.detected else "NO_DRIFT",
+            details={
+                "drift_detected": report.detected,
+                "drift_score": report.score,
+                "drifted_features": report.drifted_features,
+                "reason": report.reason,
+                "details": report.details,
+                "drift_streak": self.drift_streak,
+                "settled_count": len(self.settled_outcomes),
+            },
+            send_remote=(self.cfg.data_mode == "replay"),
+        )
+        self._schedule_retrain(bars)
 
     def _emit_agent_event(
         self,
@@ -422,6 +665,7 @@ class MarketAgent:
             )
 
     def step_once(self) -> dict[str, Any]:
+        self._consume_retrain_result(self.cfg.session_id or "offline")
         if self.cfg.data_mode == "offline":
             p_ds = pathlib.Path(self.cfg.dataset_path)
             if str(p_ds).endswith(".json"):
@@ -492,16 +736,13 @@ class MarketAgent:
 
             val = validate_bars(raw_bars)
             if val.valid:
-                self._settle_matured_labels(sess_id, str(event_id), normalize_bars(raw_bars))
-
-            self._emit_agent_event(
-                session_id=sess_id,
-                event_id=str(event_id),
-                action="DRIFT_CHECK",
-                outcome="NO_DRIFT",
-                details={"drift_detected": bool(self.drift_detected), "settled_count": len(self.settled_outcomes)},
-                send_remote=True,
-            )
+                normalized_bars = normalize_bars(raw_bars)
+                self._settle_matured_labels(sess_id, str(event_id), normalized_bars)
+                self._check_drift(
+                    session_id=sess_id,
+                    event_id=str(event_id),
+                    bars=normalized_bars,
+                )
 
             key = self.store.event_key(sess_id, self.cfg.roll_no, str(event_id))
             existing = self.state.get("events", {}).get(key)

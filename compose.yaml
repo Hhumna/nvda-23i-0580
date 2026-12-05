@@ -1,0 +1,51 @@
+services:
+  nvda-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nvda-market-intelligence
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ROLL_NO: "${ROLL_NO:-23I-0580}"
+      DATA_MODE: "${DATA_MODE:-offline}"
+      DATASET_PATH: "${DATASET_PATH:-data/nvda.csv}"
+      MARKET_API_URL: "${MARKET_API_URL:-}"
+      MARKET_API_TOKEN: "${MARKET_API_TOKEN:-}"
+      SESSION_ID: "${SESSION_ID:-}"
+      POLL_SECONDS: "${POLL_SECONDS:-5.0}"
+      BARS_LIMIT: "${BARS_LIMIT:-750}"
+      EVIDENCE_PATH: "${EVIDENCE_PATH:-/evidence}"
+      MODEL_MANIFEST_PATH: "${MODEL_MANIFEST_PATH:-models/nvda-v2/manifest.json}"
+      REQUEST_TIMEOUT: "${REQUEST_TIMEOUT:-10.0}"
+      RUN_AGENT_LOOP: "${RUN_AGENT_LOOP:-false}"
+      RUN_STARTUP_OFFLINE: "${RUN_STARTUP_OFFLINE:-true}"
+      AUTO_RETRAIN: "${AUTO_RETRAIN:-false}"
+      DRIFT_PERSISTENCE_WINDOWS: "${DRIFT_PERSISTENCE_WINDOWS:-2}"
+      RETRAIN_COOLDOWN_SECONDS: "${RETRAIN_COOLDOWN_SECONDS:-86400}"
+      MLFLOW_TRACKING_URI: "${MLFLOW_TRACKING_URI:-sqlite:////mlflow/mlflow.db}"
+    ports:
+      - "8000:8000"
+    volumes:
+      - nvda-evidence:/evidence
+      - nvda-models:/app/models
+      - nvda-mlflow:/mlflow
+      - nvda-mlflow:/app/mlartifacts
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  nvda-evidence:
+  nvda-models:
+  nvda-mlflow:

@@ -123,7 +123,7 @@ def test_20_events_mismatch_invalid_data_retry_and_restart_survival(tmp_path: pa
     ev_dir = tmp_path / "evidence"
 
     cfg = AgentConfig(
-        roll_no="23i-0580",
+        roll_no="23I-0580",
         data_mode="replay",
         market_api_url="http://mock.local",
         market_api_token="test-token",
