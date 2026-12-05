@@ -2,6 +2,11 @@
 
 A Docker Compose MLOps project for NVDA market data validation, prediction serving, drift monitoring, and opt-in quality-gated retraining.
 
+## Live Deployment
+
+- **Application:** [NVDA Market Intelligence](https://nvda-23I-0580.onrender.com/)
+- **Health check:** [`/health`](https://nvda-23I-0580.onrender.com/health)
+
 The 55 KB `data/nvda.csv` snapshot is tracked in Git alongside its DVC pointer so clean checkouts, Docker builds, and hosted CI have the data without access to the machine-local DVC remote.
 
 ## Architecture
