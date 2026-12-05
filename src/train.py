@@ -7,6 +7,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import os
 import pathlib
 import re
@@ -30,7 +31,7 @@ DEV_FRAC = 0.7
 def _git(*args) -> str | None:
     try:
         return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
 
 
@@ -48,7 +49,7 @@ def run_training(data_path, out_dir, version=None, use_mlflow=True, run_name=Non
     if not res.valid:
         raise SystemExit(f"refusing to train on invalid data: {res.errors[:3]}")
     bars = normalize_bars(rows)
-    X, y, dates = build_labeled(bars)
+    X, y, _dates = build_labeled(bars)
     n = len(y)
     dev_end = int(n * DEV_FRAC)
     if dev_end <= MIN_TRAIN + STEP:
@@ -111,7 +112,7 @@ def run_training(data_path, out_dir, version=None, use_mlflow=True, run_name=Non
                                "step": STEP, "dev_frac": DEV_FRAC, "trained_through": trained_through,
                                "dvc_md5": md5 or "none", "data_sha256": dsha, "features": ",".join(FEATURES)})
             mlflow.log_metrics({f"dev_{k}": v for k, v in manifest["dev_metrics"].items() if k != "n"})
-            mlflow.log_metrics({f"holdout_{k}": v for k, v in holdout.items() if v == v})
+            mlflow.log_metrics({f"holdout_{k}": v for k, v in holdout.items() if isinstance(v, (int, float)) and math.isfinite(float(v))})
             mlflow.set_tags({"model_version": version, "model_sha256": msha,
                              "git_commit": manifest["git_commit"] or "none"})
             for f in (model_path, out / "manifest.json", out / "grid_results.json"):

@@ -196,7 +196,7 @@ class MarketAgent:
     def _canonical_hash_or_none(self, bars: list[dict[str, Any]]) -> str | None:
         try:
             return data_sha256(sort_bars_canonical(bars))
-        except Exception:
+        except (TypeError, ValueError, KeyError):
             return None
 
     def build_prediction_payload(
@@ -357,12 +357,19 @@ class MarketAgent:
 
             if deadline_utc:
                 try:
-                    dl = datetime.datetime.fromisoformat(deadline_utc.replace("Z", "+00:00"))
+                    dl = datetime.datetime.fromisoformat(deadline_utc)
                     if datetime.datetime.now(datetime.UTC) >= dl:
                         self._set_status(state_label="DEADLINE_EXCEEDED", action="ERROR", event_id=event_id)
                         return rec
-                except Exception:
-                    pass
+                except ValueError as exc:
+                    self._emit_agent_event(
+                        session_id=session_id,
+                        event_id=event_id,
+                        action="ERROR",
+                        outcome="INVALID_DEADLINE",
+                        details={"deadline_utc": deadline_utc, "error": str(exc)},
+                        send_remote=(self.cfg.data_mode == "replay"),
+                    )
 
             sleep_s = max(0.05, min(self.cfg.poll_seconds, 2.0))
             self._set_status(state_label="RETRY_PENDING", action="SUBMIT", event_id=event_id)
@@ -535,8 +542,15 @@ class MarketAgent:
                     raw_bars = list(bars_resp.get("bars") or [])
                     if validate_bars(raw_bars).valid:
                         self._settle_matured_labels(sess_id, None, normalize_bars(raw_bars))
-                except Exception:
-                    pass
+                except (requests.RequestException, ValueError, KeyError, OSError) as exc:
+                    self._emit_agent_event(
+                        session_id=sess_id or self.cfg.session_id,
+                        event_id=None,
+                        action="ERROR",
+                        outcome="FINISHED_SETTLE_ERROR",
+                        details={"error": str(exc)},
+                        send_remote=(self.cfg.data_mode == "replay"),
+                    )
             self._set_status(state_label="FINISHED", action="FETCH", event_id=None)
             return {"phase": "FINISHED", "session": sess}
 
@@ -554,7 +568,7 @@ class MarketAgent:
                 sess = res.get("session") if isinstance(res, dict) else None
                 if isinstance(sess, dict) and isinstance(sess.get("poll_seconds"), (int, float)) and sess["poll_seconds"] > 0:
                     poll_sleep = float(sess["poll_seconds"])
-            except Exception as exc:
+            except (requests.RequestException, ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
                 self._emit_agent_event(
                     session_id=self.cfg.session_id or "unknown",
                     event_id=self.last_event_id,
