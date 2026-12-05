@@ -7,7 +7,7 @@ p = pathlib.Path("prompts.jsonl")
 n = sum(1 for _ in p.open(encoding="utf-8")) + 1 if p.exists() else 1
 rec = {
     "id": f"P{n:03d}",
-    "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "timestamp_utc": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "tool": "Claude (chat)",
     "task": sys.argv[1],
     "prompt": sys.argv[2],
