@@ -1,0 +1,22 @@
+groups:
+  - name: nvda-market-intelligence-alerts
+    rules:
+      - alert: NvdaAgentDown
+        expr: up{job="nvda-agent"} == 0 or nvda_agent_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          roll_no: 23I-0580
+        annotations:
+          summary: NVDA Market Intelligence agent is down
+          description: The NVDA agent endpoint or health gauge has reported down for over one minute.
+
+      - alert: NvdaDriftDetected
+        expr: nvda_drift_detected == 1
+        for: 2m
+        labels:
+          severity: warning
+          roll_no: 23I-0580
+        annotations:
+          summary: Feature or prediction drift detected on NVDA agent
+          description: Drift remained detected for two minutes; inspect /agent/status and evidence.
