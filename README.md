@@ -2,6 +2,8 @@
 
 A Docker Compose MLOps project for NVDA market data validation, prediction serving, drift monitoring, and opt-in quality-gated retraining.
 
+The 55 KB `data/nvda.csv` snapshot is tracked in Git alongside its DVC pointer so clean checkouts, Docker builds, and hosted CI have the data without access to the machine-local DVC remote.
+
 ## Architecture
 
 - **`nvda-agent` (`:8000`)**: FastAPI/Uvicorn service and `MarketAgent`. Endpoints: `/health`, `/ready`, `/prediction/latest`, `/agent/status`, and `/metrics`.
