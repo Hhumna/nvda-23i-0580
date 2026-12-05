@@ -17,6 +17,11 @@ def canonical_bars_json(bars) -> str:
     )
 
 
+def sort_bars_canonical(bars):
+    """Return bars in the canonical stable date order used for provenance."""
+    return sorted(bars, key=lambda bar: bar["date"])
+
+
 def data_sha256(bars) -> str | None:
     """SHA-256 of the received snapshot, or None if it cannot be serialized."""
     try:
