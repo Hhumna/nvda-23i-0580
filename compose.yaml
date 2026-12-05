@@ -16,6 +16,7 @@ services:
       BARS_LIMIT: "${BARS_LIMIT:-750}"
       EVIDENCE_PATH: "${EVIDENCE_PATH:-/evidence}"
       MODEL_MANIFEST_PATH: "${MODEL_MANIFEST_PATH:-models/nvda-v2/manifest.json}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-*}"
       REQUEST_TIMEOUT: "${REQUEST_TIMEOUT:-10.0}"
       RUN_AGENT_LOOP: "${RUN_AGENT_LOOP:-false}"
       RUN_STARTUP_OFFLINE: "${RUN_STARTUP_OFFLINE:-true}"

@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>NVDA Market Intelligence</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+        background: #0b1220;
+        color: #e5edf8;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; }
+      button, input { font: inherit; }
+      button {
+        border: 0;
+        border-radius: 9px;
+        padding: 11px 16px;
+        color: #06121f;
+        background: #53d3a5;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button.secondary {
+        color: #d7e2f0;
+        background: #202c3e;
+        border: 1px solid #35445a;
+      }
+      .page { width: min(100% - 32px, 980px); margin: 0 auto; padding: 48px 0; }
+      .heading { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
+      h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2.2rem); }
+      .muted { color: #9eacc0; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px; margin-top: 24px; }
+      .card { min-width: 0; padding: 20px; border: 1px solid #26354a; border-radius: 14px; background: #111c2c; }
+      .card h2 { margin: 0 0 12px; font-size: 1rem; color: #aebdd0; }
+      .value { font-size: 1.2rem; font-weight: 700; overflow-wrap: anywhere; }
+      pre { overflow: auto; margin: 0; color: #d5e0ed; font-size: .82rem; line-height: 1.5; }
+      a { color: #76c9ff; overflow-wrap: anywhere; }
+      .overlay {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        padding: 20px;
+        background: rgb(3 8 16 / 78%);
+        backdrop-filter: blur(5px);
+      }
+      .dialog {
+        width: min(100%, 440px);
+        padding: 28px;
+        border: 1px solid #34445a;
+        border-radius: 18px;
+        background: #111c2c;
+        box-shadow: 0 24px 80px rgb(0 0 0 / 45%);
+      }
+      .dialog h2 { margin: 0 0 8px; }
+      .dialog p { color: #aebdd0; line-height: 1.55; }
+      label { display: block; margin: 20px 0 8px; font-weight: 650; }
+      input {
+        width: 100%;
+        border: 1px solid #43536a;
+        border-radius: 9px;
+        padding: 12px;
+        background: #0b1220;
+        color: #e5edf8;
+      }
+      .actions { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
+      .error { min-height: 1.4em; color: #ff9a9a; font-size: .9rem; }
+      [hidden] { display: none !important; }
+      @media (max-width: 520px) {
+        .heading { align-items: flex-start; flex-direction: column; }
+        .dialog { padding: 22px; }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="dashboard" class="page" hidden>
+      <header class="heading">
+        <div>
+          <h1>NVDA Market Intelligence</h1>
+          <p class="muted">Live view of the selected agent</p>
+        </div>
+        <button id="change-target" class="secondary" type="button">Change machine</button>
+      </header>
+      <p class="muted">Target: <a id="target-link" target="_blank" rel="noopener noreferrer"></a> · <span id="refresh-state">Connecting…</span></p>
+      <section class="grid" aria-label="Agent overview">
+        <article class="card">
+          <h2>Agent</h2>
+          <div id="agent-summary" class="value">—</div>
+          <p id="agent-details" class="muted"></p>
+        </article>
+        <article class="card">
+          <h2>Latest prediction</h2>
+          <pre id="prediction">Waiting for data…</pre>
+        </article>
+        <article class="card">
+          <h2>Agent status</h2>
+          <pre id="status">Waiting for data…</pre>
+        </article>
+      </section>
+    </main>
+
+    <div id="connect-dialog" class="overlay" role="presentation">
+      <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+        <h2 id="dialog-title">Connect to a machine</h2>
+        <p>Paste the base URL of the running NVDA agent to view its latest prediction and status.</p>
+        <form id="connect-form">
+          <label for="target-url">Machine URL</label>
+          <input id="target-url" name="target-url" type="url" placeholder="https://agent.example.com" autocomplete="url" required>
+          <p id="connect-error" class="error" role="alert"></p>
+          <div class="actions">
+            <button type="submit">View live prediction</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <script>
+      const dialog = document.getElementById("connect-dialog");
+      const form = document.getElementById("connect-form");
+      const input = document.getElementById("target-url");
+      const error = document.getElementById("connect-error");
+      const dashboard = document.getElementById("dashboard");
+      let targetBase;
+      let refreshTimer;
+      let refreshing = false;
+
+      function parseTarget(value) {
+        const url = new URL(value.trim());
+        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
+          throw new Error("Enter an HTTP(S) URL without embedded credentials.");
+        }
+        url.search = "";
+        url.hash = "";
+        url.pathname = `${url.pathname.replace(/\/+$/, "")}/`;
+        return url;
+      }
+
+      async function getJson(path) {
+        const endpoint = new URL(path, targetBase);
+        const response = await fetch(endpoint, { headers: { Accept: "application/json" }, cache: "no-store" });
+        if (!response.ok) throw new Error(`${path} returned HTTP ${response.status}`);
+        return response.json();
+      }
+
+      async function refresh() {
+        if (refreshing) return false;
+        refreshing = true;
+        document.getElementById("refresh-state").textContent = "Refreshing…";
+        try {
+          const [health, prediction, status] = await Promise.all([
+            getJson("health"),
+            getJson("prediction/latest"),
+            getJson("agent/status"),
+          ]);
+          document.getElementById("target-link").textContent = targetBase.href;
+          document.getElementById("target-link").href = targetBase.href;
+          document.getElementById("agent-summary").textContent = `${status.state} · ${health.status}`;
+          document.getElementById("agent-details").textContent =
+            `Roll no: ${status.roll_no} · Model: ${status.model_version || "unavailable"} · Drift: ${status.drift_detected ? "detected" : "not detected"}`;
+          document.getElementById("prediction").textContent = JSON.stringify(prediction, null, 2);
+          document.getElementById("status").textContent = JSON.stringify(status, null, 2);
+          document.getElementById("refresh-state").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+          return true;
+        } catch {
+          document.getElementById("refresh-state").textContent = "Update failed";
+          return false;
+        } finally {
+          refreshing = false;
+        }
+      }
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        error.textContent = "";
+        try {
+          targetBase = parseTarget(input.value);
+        } catch (problem) {
+          error.textContent = problem.message;
+          return;
+        }
+        if (!(await refresh())) {
+          error.textContent =
+            `Could not read the target. Check its URL and confirm its CORS_ORIGINS allows ${window.location.origin}.`;
+          return;
+        }
+        dialog.hidden = true;
+        dashboard.hidden = false;
+        clearInterval(refreshTimer);
+        refreshTimer = setInterval(refresh, 10000);
+      });
+
+      document.getElementById("change-target").addEventListener("click", () => {
+        clearInterval(refreshTimer);
+        dialog.hidden = false;
+        input.focus();
+      });
+
+      input.focus();
+    </script>
+  </body>
+</html>

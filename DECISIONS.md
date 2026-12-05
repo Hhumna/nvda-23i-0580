@@ -18,14 +18,17 @@
 6. **Explicit secret boundaries**
    Keep `.env` ignored by Git. Supply the Slack webhook only to Alertmanager through a Compose secret; do not inject the full `.env` into the agent container. Bind monitoring UIs to localhost.
 
-7. **Drift and model promotion**
+7. **Browser dashboard and CORS**
+   Serve the target-machine viewer from the API root and fetch only read-only prediction/status endpoints in the browser. Make CORS origins configurable; do not proxy user-entered URLs through the API server.
+
+8. **Drift and model promotion**
    Persist the initial feature baseline, drift streak, and retrain cooldown. Run retraining outside the serving/polling path. Promote only after quality gates pass (Brier at most `0.26`, accuracy at least `0.48`, and no more than `0.005` Brier regression versus the champion).
 
-8. **Safe fallback**
+9. **Safe fallback**
    Keep the active model in memory until a promoted model is loaded successfully. On reload failure, restore the previous manifest and retain the champion; if no model is available, abstain instead of returning an invalid prediction.
 
-9. **Least-privilege CI publishing**
+10. **Least-privilege CI publishing**
    Run tests and image builds on pull requests, but grant `packages: write` only to the separate GHCR publish job, which runs on pushes to `main` or `master`.
 
-10. **Submission source revision**
+11. **Submission source revision**
    `submission.json` records the Step 4–6 implementation commit (`7e9d32c`) rather than attempting to include the hash of the documentation commit that contains the submission file itself.

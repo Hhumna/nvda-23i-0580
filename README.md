@@ -6,7 +6,7 @@ The 55 KB `data/nvda.csv` snapshot is tracked in Git alongside its DVC pointer s
 
 ## Architecture
 
-- **`nvda-agent` (`:8000`)**: FastAPI/Uvicorn service and `MarketAgent`. Endpoints: `/health`, `/ready`, `/prediction/latest`, `/agent/status`, and `/metrics`.
+- **`nvda-agent` (`:8000`)**: FastAPI/Uvicorn service and `MarketAgent`. The root page opens a target-machine URL dialog and displays live `/prediction/latest` and `/agent/status`; API endpoints also include `/health`, `/ready`, and `/metrics`.
 - **Prometheus (`:9090`)**: Scrapes the agent every 15 seconds, retains up to 15 days or 5 GB of time-series data, and evaluates `monitoring/alerts.yml`.
 - **Alertmanager (`:9093`)**: Routes firing and resolved alerts to Slack. The webhook is supplied through a Compose secret and is not passed into the agent container.
 - **Grafana (`:3000`)**: Provisions a Prometheus datasource and the **NVDA Market Intelligence (23I-0580)** dashboard.
@@ -39,6 +39,8 @@ curl -fsS http://localhost:8000/health
 curl -fsS http://localhost:8000/ready
 ```
 
+Open `http://localhost:8000/` in a browser and paste the target machine's base URL (for example `https://agent.example.com`). The dashboard reads that machine's prediction and status directly from the browser and refreshes every 10 seconds; it does not proxy requests through the dashboard server. If the target has a different origin, its `CORS_ORIGINS` must include the dashboard page's origin. The default `*` is for these unauthenticated, read-only endpoints; for a restricted deployment, set a comma-separated allowlist such as `CORS_ORIGINS=https://reviewer.example.com`. Both the browser page and target must be reachable over HTTPS when accessed from an HTTPS deployment.
+
 Open [Grafana](http://localhost:3000), [Prometheus](http://localhost:9090), or [Alertmanager](http://localhost:9093). Grafana's default username is `admin`; its password is the local `GRAFANA_ADMIN_PASSWORD` value.
 
 To keep the stack running unattended, the host and Docker daemon must remain running and awake. Compose uses `restart: unless-stopped` and bounded JSON logs; the monitoring volume retains up to 15 days of Prometheus data subject to the 5 GB cap.
@@ -51,4 +53,4 @@ To keep the stack running unattended, the host and Docker daemon must remain run
 docker compose config --quiet
 ```
 
-The project test suite passed 68 tests during Step 6 verification. Prometheus and Alertmanager configurations were also checked with `promtool` and `amtool`, and all four Compose services reported healthy.
+The project test suite passes 69 tests. Prometheus and Alertmanager configurations were also checked with `promtool` and `amtool`, and all four Compose services reported healthy during Step 6 verification.

@@ -12,7 +12,8 @@ from typing import Any
 
 import requests
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -43,6 +44,11 @@ RUN_STARTUP_OFFLINE = os.getenv("RUN_STARTUP_OFFLINE", "true").lower() in ("1", 
 AUTO_RETRAIN = os.getenv("AUTO_RETRAIN", "false").lower() in ("1", "true", "yes")
 DRIFT_PERSISTENCE_WINDOWS = int(os.getenv("DRIFT_PERSISTENCE_WINDOWS", "2"))
 RETRAIN_COOLDOWN_SECONDS = float(os.getenv("RETRAIN_COOLDOWN_SECONDS", "86400"))
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "*").split(",")
+    if origin.strip()
+]
 
 _METRICS_REGISTRY = CollectorRegistry()
 
@@ -124,6 +130,11 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="NVDA Market Intelligence API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_methods=["GET"],
+)
 
 
 @app.middleware("http")
@@ -253,6 +264,11 @@ def health() -> dict[str, str]:
     with _LOCK:
         _sync_agent_gauges(_AGENT)
     return {"status": "ok", "roll_no": ROLL_NO}
+
+
+@app.get("/", include_in_schema=False)
+def dashboard() -> FileResponse:
+    return FileResponse(pathlib.Path(__file__).with_name("dashboard.html"), media_type="text/html")
 
 
 @app.get("/ready")

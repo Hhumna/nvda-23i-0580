@@ -11,6 +11,7 @@ def _load_api(
     tmp_path: pathlib.Path,
     manifest_path: str = "models/nvda-v2/manifest.json",
     startup_offline: bool = True,
+    cors_origins: str = "*",
 ):
     evidence_dir = tmp_path / "evidence"
     evidence_dir.mkdir(parents=True, exist_ok=True)
@@ -21,6 +22,7 @@ def _load_api(
     monkeypatch.setenv("MODEL_MANIFEST_PATH", manifest_path)
     monkeypatch.setenv("RUN_AGENT_LOOP", "false")
     monkeypatch.setenv("RUN_STARTUP_OFFLINE", str(startup_offline).lower())
+    monkeypatch.setenv("CORS_ORIGINS", cors_origins)
 
     import src.api as api_module
 
@@ -64,6 +66,41 @@ def test_health_ready_latest_status_and_metrics(monkeypatch, tmp_path: pathlib.P
             "nvda_model_version_info",
         ):
             assert metric in response.text
+
+
+def test_dashboard_page_and_configurable_cors(monkeypatch, tmp_path: pathlib.Path):
+    api_module = _load_api(
+        monkeypatch,
+        tmp_path,
+        cors_origins="https://dashboard.example",
+    )
+    with TestClient(api_module.app) as client:
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "text/html" in response.headers["content-type"]
+        assert 'id="connect-dialog"' in response.text
+        assert "prediction/latest" in response.text
+        assert "agent/status" in response.text
+
+        response = client.options(
+            "/prediction/latest",
+            headers={
+                "Origin": "https://dashboard.example",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert response.status_code == 200
+        assert response.headers["access-control-allow-origin"] == "https://dashboard.example"
+
+        response = client.options(
+            "/prediction/latest",
+            headers={
+                "Origin": "https://unlisted.example",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert response.status_code == 400
+        assert "access-control-allow-origin" not in response.headers
 
 
 def test_latest_404_before_attempt_and_ready_503_when_model_missing(monkeypatch, tmp_path: pathlib.Path):
