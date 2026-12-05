@@ -1,0 +1,53 @@
+{
+  "data_path": "data/nvda.csv",
+  "data_sha256": "15b1bff775cbc0267c5cd64578bcde606fea220ff40acb47a87dcc4bc60af4b5",
+  "dev_metrics": {
+    "accuracy": 0.5172413793103449,
+    "baseline_brier": 0.2537816091954023,
+    "brier": 0.2501619308908923,
+    "brier_skill": 0.014262965373992187,
+    "logloss": 0.6934722089307748,
+    "n": 435
+  },
+  "dvc_md5": "a6181b943dfb39ad8afcdbbddb85365f",
+  "features": [
+    "r1",
+    "r2",
+    "r3",
+    "r5",
+    "r10",
+    "r20",
+    "vol5",
+    "vol20",
+    "rng",
+    "gap",
+    "clpos",
+    "dvol20",
+    "ma10",
+    "ma20"
+  ],
+  "git_commit": "fa08c0be98338f0f149e167ed5c636ddad5c0b31",
+  "holdout_metrics": {
+    "accuracy": 0.5850340136054422,
+    "balanced_accuracy": 0.5,
+    "base_rate_only_brier": 0.2464746173984986,
+    "baseline_brier": 0.24712207105064246,
+    "brier": 0.2462136302808216,
+    "brier_skill": 0.0036760810799237875,
+    "const_half_brier": 0.25,
+    "logloss": 0.6855695433642869,
+    "n": 294,
+    "skill_vs_base_rate_only": 0.001058880303504206,
+    "up_rate": 0.5850340136054422
+  },
+  "mlflow_run_id": "11068803aa294ce5ae519f88c588e899",
+  "model_path": "models/nvda-v1/model.joblib",
+  "model_sha256": "2b63488e7364140deacfc165881da45316063c31795fe3c2d3ef69130230291b",
+  "model_version": "nvda-v1",
+  "n_train_rows": 979,
+  "params": {
+    "C": 0.003,
+    "shrink": 0.25
+  },
+  "trained_through": "2017-01-27"
+}
