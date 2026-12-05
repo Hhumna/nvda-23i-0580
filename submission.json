@@ -1,0 +1,20 @@
+{
+  "data_sha256": "6037638e0fd9636d2809a520d7210c8c74c55f47d76f0d87f249b85ff44acbd8",
+  "git_commit": "7e9d32c10e3fe344626e380800b19c66c46dc763",
+  "model_sha256": "a937d201b10819b8a7b9509c6c1557235a89b2f549de1b69d055f812989156b4",
+  "model_version": "nvda-v2",
+  "repository": "https://github.com/Hhumna/nvda-23i-0580",
+  "roll_no": "23I-0580",
+  "runtime_target": "7-day unattended Docker Compose",
+  "services": [
+    "nvda-agent",
+    "prometheus",
+    "alertmanager",
+    "grafana"
+  ],
+  "verification": {
+    "compose_stack": "healthy",
+    "pytest": "68 passed",
+    "ruff": "passed"
+  }
+}
